@@ -278,9 +278,10 @@ def run_generation_pipeline(prompt: str, job: JobStatus) -> None:
 
     normalised_leads: list[dict] = []
     for raw in successful_leads:
-        lead = _normalise_lead(raw, search_config)
-        if lead:
-            normalised_leads.append(lead)
+        for item in _expand_raw_leads(raw):
+            lead = _normalise_lead(item, search_config)
+            if lead:
+                normalised_leads.append(lead)
 
     # ---- Stage 5: Dedup & CSV storage ----
     job.stage = "saving"
@@ -324,11 +325,75 @@ def run_generation_pipeline(prompt: str, job: JobStatus) -> None:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+_PLACEHOLDER_VALUES = {"na", "n/a", "none", "null", "unknown", "not available", "not found", "-"}
+
+
+def _clean_field_value(value: object) -> str:
+    """Convert raw field value to a clean string, discarding NA/placeholder tokens."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        parts = [_clean_field_value(v) for v in value]
+        return ", ".join(p for p in parts if p)
+    text = str(value).strip()
+    if not text or text.lower() in _PLACEHOLDER_VALUES:
+        return ""
+    return text
+
+
+def _expand_raw_leads(raw: object) -> list[dict]:
+    """Expand nested list/content structures returned by ScrapeGraphAI into flat dicts."""
+    if not isinstance(raw, dict):
+        return []
+
+    source_url = str(raw.get("source_url", "") or "").strip()
+
+    # Check common wrapper keys used by LLMs / ScrapeGraphAI
+    for list_key in ("leads", "businesses", "companies", "results", "items", "data"):
+        nested = raw.get(list_key)
+        if isinstance(nested, list):
+            expanded: list[dict] = []
+            for entry in nested:
+                if isinstance(entry, dict):
+                    item = dict(entry)
+                    if source_url and not item.get("source_url"):
+                        item["source_url"] = source_url
+                    expanded.append(item)
+            if expanded:
+                return expanded
+
+    content = raw.get("content")
+    if isinstance(content, dict):
+        merged = dict(content)
+        if source_url and not merged.get("source_url"):
+            merged["source_url"] = source_url
+        return _expand_raw_leads(merged)
+    if isinstance(content, list):
+        expanded = []
+        for entry in content:
+            if isinstance(entry, dict):
+                item = dict(entry)
+                if source_url and not item.get("source_url"):
+                    item["source_url"] = source_url
+                expanded.append(item)
+        return expanded
+
+    return [raw]
+
+
 def _normalise_lead(raw: dict, config: SearchConfig) -> dict | None:
     """
     Normalise a raw scraped dict into our CSV column schema.
     Returns None if the lead has no useful data at all.
     """
+    if isinstance(raw, dict) and isinstance(raw.get("content"), dict) and not any(
+        k in raw for k in ("company_name", "name", "business_name", "email", "phone", "website")
+    ):
+        merged = dict(raw["content"])
+        if raw.get("source_url") and not merged.get("source_url"):
+            merged["source_url"] = raw["source_url"]
+        raw = merged
+
     # Map common field name variants to canonical names
     field_map = {
         "company_name": "company_name",
@@ -370,7 +435,7 @@ def _normalise_lead(raw: dict, config: SearchConfig) -> dict | None:
         if canonical and canonical in lead:
             existing = lead[canonical]
             if not existing:
-                lead[canonical] = str(value).strip() if value else ""
+                lead[canonical] = _clean_field_value(value)
 
     # Set business_type from search config if empty
     if not lead["business_type"]:
@@ -378,7 +443,7 @@ def _normalise_lead(raw: dict, config: SearchConfig) -> dict | None:
 
     # Set source_url if missing
     if not lead["source_url"]:
-        lead["source_url"] = raw.get("source_url", "")
+        lead["source_url"] = _clean_field_value(raw.get("source_url", ""))
 
     # Validate email format
     if lead["email"]:

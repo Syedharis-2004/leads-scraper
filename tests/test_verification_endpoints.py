@@ -155,3 +155,4 @@ def test_verification_settings_endpoints(app_client):
         "/api/settings/verification",
         json={"provider": "technical"},
     )
+

@@ -8,6 +8,7 @@ export interface LeadQuery {
   city?: string;
   business_type?: string;
   verification_status?: string;
+  lead_ids?: string;
   date_from?: string;
   date_to?: string;
   sort_by?: string;

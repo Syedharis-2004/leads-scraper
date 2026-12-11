@@ -107,3 +107,4 @@ async def verify_raw_email(
         details=details,
         verified_at=details.checked_at,
     )
+

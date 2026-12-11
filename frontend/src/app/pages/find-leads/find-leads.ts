@@ -1,13 +1,15 @@
 import { Component, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { GenerationService } from '../../core/services/generation.service';
+import { LeadsService } from '../../core/services/leads.service';
 import { SettingsService } from '../../core/services/settings.service';
-import { GenerationStatus } from '../../core/models';
+import { GenerationStatus, Lead } from '../../core/models';
 
 @Component({
   selector: 'app-find-leads',
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="p-6 lg:p-8 max-w-4xl mx-auto">
       <h1 class="text-2xl font-bold text-white mb-1">Find Leads</h1>
@@ -158,31 +160,95 @@ import { GenerationStatus } from '../../core/models';
 
       <!-- Completion message -->
       @if (status()?.is_completed && !status()?.error && !status()?.is_cancelled) {
-        <div class="card border-teal-500/30 bg-teal-500/5 animate-fade-in">
-          <div class="flex items-center gap-3">
-            <svg class="w-6 h-6 text-teal-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-            <div>
-              <p class="text-teal-300 font-medium">Generation complete!</p>
-              <p class="text-teal-300/70 text-sm">
-                {{ status()!.leads_extracted }} leads extracted, {{ status()!.duplicates_skipped }} duplicates skipped.
-                View them in the All Leads page.
-              </p>
+        @if ((status()?.leads_extracted ?? 0) > 0) {
+          <div class="card mb-6 border-teal-500/30 bg-teal-500/5 animate-fade-in">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <svg class="w-6 h-6 text-teal-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <div>
+                  <p class="text-teal-300 font-medium">Generation complete!</p>
+                  <p class="text-teal-300/70 text-sm">
+                    {{ status()!.leads_extracted }} leads extracted, {{ status()!.duplicates_skipped }} duplicates skipped.
+                  </p>
+                </div>
+              </div>
+              <a routerLink="/all-leads" class="btn-primary text-sm whitespace-nowrap">
+                View in All Leads
+              </a>
             </div>
           </div>
-        </div>
+
+          @if (generatedLeads().length > 0) {
+            <div class="card animate-fade-in">
+              <div class="card-header">
+                <h3 class="card-title">Generated Leads ({{ generatedLeads().length }})</h3>
+                <a routerLink="/all-leads" class="btn-ghost text-sm">Manage &amp; Verify &rarr;</a>
+              </div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Company</th>
+                      <th>Email</th>
+                      <th>Phone</th>
+                      <th>City</th>
+                      <th>Website</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (lead of generatedLeads(); track lead.lead_id) {
+                      <tr>
+                        <td class="font-medium text-white">{{ lead.company_name || '—' }}</td>
+                        <td>{{ lead.email || '—' }}</td>
+                        <td class="whitespace-nowrap">{{ lead.phone || '—' }}</td>
+                        <td>{{ lead.city || '—' }}</td>
+                        <td>
+                          @if (lead.website) {
+                            <a [href]="lead.website" target="_blank" rel="noopener" class="text-teal-400 hover:underline truncate inline-block max-w-[160px]">
+                              {{ lead.website }}
+                            </a>
+                          } @else { — }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          }
+        } @else {
+          <div class="card border-amber-500/30 bg-amber-500/5 animate-fade-in">
+            <div class="flex items-start gap-3">
+              <svg class="w-6 h-6 text-amber-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+              </svg>
+              <div>
+                <p class="text-amber-300 font-medium">No new leads extracted</p>
+                <p class="text-amber-300/70 text-sm">
+                  {{ status()!.duplicates_skipped > 0
+                    ? status()!.duplicates_skipped + ' duplicate lead(s) were skipped (already in All Leads).'
+                    : 'The discovered websites did not yield valid contact/business fields. Try a more specific prompt or check Activity Logs.' }}
+                </p>
+                <a routerLink="/activity-logs" class="text-teal-400 text-xs hover:underline inline-block mt-2">Check Activity Logs &rarr;</a>
+              </div>
+            </div>
+          </div>
+        }
       }
     </div>
   `,
 })
 export class FindLeads implements OnDestroy {
   private generationService = inject(GenerationService);
+  private leadsService = inject(LeadsService);
   private settingsService = inject(SettingsService);
 
   prompt = '';
   hasKey = signal(false);
   status = signal<GenerationStatus | null>(null);
+  generatedLeads = signal<Lead[]>([]);
   isRunning = signal(false);
 
   private jobId: string | null = null;
@@ -206,6 +272,7 @@ export class FindLeads implements OnDestroy {
     if (!this.prompt.trim() || !this.hasKey() || this.isRunning()) return;
 
     this.status.set(null);
+    this.generatedLeads.set([]);
     this.isRunning.set(true);
 
     this.generationService.startGeneration(this.prompt.trim()).subscribe({
@@ -248,6 +315,9 @@ export class FindLeads implements OnDestroy {
           if (!data.is_running) {
             this.isRunning.set(false);
             this.stopPolling();
+            if (data.new_lead_ids && data.new_lead_ids.length > 0) {
+              this.loadGeneratedLeads(data.new_lead_ids);
+            }
           }
         },
         error: (err) => {
@@ -255,6 +325,16 @@ export class FindLeads implements OnDestroy {
         },
       });
     }, 2000);
+  }
+
+  private loadGeneratedLeads(leadIds: string[]) {
+    this.leadsService.listLeads({
+      lead_ids: leadIds.join(','),
+      page_size: Math.min(500, Math.max(50, leadIds.length)),
+    }).subscribe({
+      next: (res) => this.generatedLeads.set(res.leads),
+      error: (err) => console.error('Failed to fetch generated leads', err),
+    });
   }
 
   private stopPolling() {

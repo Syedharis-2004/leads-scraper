@@ -74,3 +74,4 @@ export class VerificationService {
     return this.http.delete<MessageResponse>(`${this.settingsBase}/key`);
   }
 }
+

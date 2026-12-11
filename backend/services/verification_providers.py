@@ -457,3 +457,4 @@ def get_verification_provider(
         return GenericVerificationProvider(api_url=url, api_key=key)
     else:
         return TechnicalVerificationProvider()
+

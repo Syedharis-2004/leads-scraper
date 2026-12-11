@@ -232,7 +232,22 @@ import {
       </div>
 
       <!-- Table -->
-      @if (loading()) {
+      @if (errorMsg()) {
+        <div class="card mb-6 border-red-500/40 bg-red-500/5">
+          <div class="flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <svg class="w-5 h-5 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+              <div>
+                <p class="text-sm font-medium text-red-300">Unable to connect to backend</p>
+                <p class="text-xs text-red-300/80">{{ errorMsg() }}</p>
+              </div>
+            </div>
+            <button class="btn-secondary text-xs" (click)="loadLeads()">Retry</button>
+          </div>
+        </div>
+      } @else if (loading()) {
         <div class="flex items-center gap-3 text-ink-400 py-12">
           <svg class="w-5 h-5 animate-spin" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 018-8"/>
@@ -275,7 +290,7 @@ import {
             </thead>
             <tbody>
               @for (lead of leads(); track lead.lead_id) {
-                <tr class="animate-fade-in" [class.bg-ink-800-40]="selectedLeadIds.has(lead.lead_id)">
+                <tr class="animate-fade-in" [class.bg-ink-800]="selectedLeadIds.has(lead.lead_id)">
                   <td>
                     <input
                       type="checkbox"
@@ -422,6 +437,7 @@ export class AllLeads implements OnInit, OnDestroy {
   totalPages = signal(0);
   pageSize = 50;
   loading = signal(true);
+  errorMsg = signal<string | null>(null);
 
   // Verification statistics and active batch job
   vStats = signal<VerificationStats | null>(null);
@@ -456,6 +472,7 @@ export class AllLeads implements OnInit, OnDestroy {
 
   loadLeads() {
     this.loading.set(true);
+    this.errorMsg.set(null);
     this.leadsService.listLeads(this.filters).subscribe({
       next: (res: LeadListResponse) => {
         this.leads.set(res.leads);
@@ -466,6 +483,7 @@ export class AllLeads implements OnInit, OnDestroy {
       },
       error: (err) => {
         console.error('Failed to load leads', err);
+        this.errorMsg.set(err.error?.detail || err.message || 'Backend API did not respond.');
         this.loading.set(false);
       },
     });

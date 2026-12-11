@@ -214,3 +214,56 @@ def test_normalise_lead_website_protocol():
     config = SearchConfig(business_type="Test", location="", limit=1)
     lead = lead_service._normalise_lead(raw, config)
     assert lead["website"] == "https://test.com"
+
+
+def test_normalise_lead_unwraps_content_and_strips_na():
+    """ScrapeGraphAI content wrappers are unwrapped and NA placeholders cleared."""
+    raw = {
+        "content": {
+            "company_name": "London Brew",
+            "website": "NA",
+            "email": "hello@londonbrew.co.uk",
+            "phone": "N/A",
+        },
+        "source_url": "https://londonbrew.co.uk",
+    }
+    config = SearchConfig(business_type="Cafe", location="London", limit=5)
+    lead = lead_service._normalise_lead(raw, config)
+    assert lead is not None
+    assert lead["company_name"] == "London Brew"
+    assert lead["website"] == ""
+    assert lead["phone"] == ""
+    assert lead["email"] == "hello@londonbrew.co.uk"
+    assert lead["source_url"] == "https://londonbrew.co.uk"
+
+
+def test_normalise_lead_all_na_returns_none():
+    """Leads where every field is NA/empty are discarded."""
+    raw = {"company_name": "NA", "website": "NA", "email": "N/A", "phone": "None"}
+    config = SearchConfig(business_type="Cafe", location="London", limit=5)
+    assert lead_service._normalise_lead(raw, config) is None
+
+
+def test_expand_raw_leads_nested_list():
+    """Nested lists under wrapper keys are expanded into individual leads."""
+    raw = {
+        "leads": [
+            {"company_name": "Cafe One", "email": "a@cafe1.com"},
+            {"company_name": "Cafe Two", "email": "b@cafe2.com"},
+        ],
+        "source_url": "https://directory.example.com",
+    }
+    expanded = lead_service._expand_raw_leads(raw)
+    assert len(expanded) == 2
+    assert expanded[0]["source_url"] == "https://directory.example.com"
+
+
+def test_unwrap_scrape_result_error_raises():
+    """ScrapeGraphAI error dict raises ScrapingError instead of succeeding silently."""
+    from services.scraping_service import ScrapingError, _unwrap_scrape_result
+
+    with pytest.raises(ScrapingError):
+        _unwrap_scrape_result(
+            {"error": "Invalid JSON response format", "raw_response": "bad"},
+            "https://example.com",
+        )

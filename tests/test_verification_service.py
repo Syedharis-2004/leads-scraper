@@ -420,3 +420,4 @@ async def test_batch_verification_cancellation(temp_data_dir):
         assert cancelled is True
         await asyncio.sleep(0.1)
         assert job.is_cancelled is True
+

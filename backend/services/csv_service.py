@@ -315,6 +315,7 @@ def query_leads(
     city: str = "",
     business_type: str = "",
     verification_status: str = "",
+    lead_ids: str = "",
     date_from: str = "",
     date_to: str = "",
     sort_by: str = "generated_at",
@@ -330,6 +331,10 @@ def query_leads(
     leads = read_all_leads()
 
     # Filter
+    if lead_ids:
+        id_set = {lid.strip() for lid in lead_ids.split(",") if lid.strip()}
+        if id_set:
+            leads = [l for l in leads if l.get("lead_id") in id_set]
     if search:
         search_lower = search.lower()
         leads = [l for l in leads if search_lower in l.get("company_name", "").lower()]

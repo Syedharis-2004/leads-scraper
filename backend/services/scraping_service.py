@@ -38,6 +38,9 @@ def _build_graph_config(api_key: str, model: str) -> dict:
         "llm": {
             "model": model_string,
             "api_key": api_key,
+            # Explicit token window prevents ScrapeGraphAI from falling back
+            # to 8192 when newer Gemini model names are absent from its map.
+            "model_tokens": 128000,
         },
         "verbose": False,
         "headless": True,
@@ -78,6 +81,71 @@ def _build_extraction_prompt(config: SearchConfig) -> str:
     )
 
 
+def _unwrap_scrape_result(result: object, url: str) -> Optional[dict]:
+    """
+    Normalise raw SmartScraperGraph output.
+
+    Handles JSON strings, ScrapeGraphAI's ``{"content": ...}`` wrapper,
+    and explicit ``{"error": ...}`` payloads from GenerateAnswerNode.
+    """
+    import json
+    import re
+
+    if result is None:
+        return None
+
+    if isinstance(result, str):
+        cleaned = result.strip()
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+        try:
+            result = json.loads(cleaned)
+        except json.JSONDecodeError:
+            match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+            if match:
+                try:
+                    result = json.loads(match.group())
+                except json.JSONDecodeError:
+                    logger.warning(f"Scrape returned non-JSON string for {url}")
+                    return {"source_url": url, "raw": result}
+            else:
+                logger.warning(f"Scrape returned non-JSON string for {url}")
+                return {"source_url": url, "raw": result}
+
+    if isinstance(result, list):
+        items = [item for item in result if isinstance(item, dict)]
+        if not items:
+            return None
+        return {"leads": items, "source_url": url}
+
+    if isinstance(result, dict):
+        if "error" in result and not any(
+            k in result for k in ("company_name", "name", "email", "phone", "website", "content")
+        ):
+            raise ScrapingError(str(result.get("error") or "ScrapeGraphAI extraction error"))
+
+        # Unwrap ScrapeGraphAI's default {"content": ...} wrapper when present
+        if "content" in result and not any(
+            k in result for k in ("company_name", "name", "email", "phone", "website")
+        ):
+            inner = result.get("content")
+            if isinstance(inner, str):
+                return _unwrap_scrape_result(inner, url)
+            if isinstance(inner, dict):
+                merged = dict(inner)
+                merged["source_url"] = url
+                return merged
+            if isinstance(inner, list):
+                items = [item for item in inner if isinstance(item, dict)]
+                return {"leads": items, "source_url": url} if items else None
+
+        enriched = dict(result)
+        enriched["source_url"] = url
+        return enriched
+
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Scrape a single URL
 # ---------------------------------------------------------------------------
@@ -116,24 +184,13 @@ def scrape_url(
             )
             result = graph.run()
 
-            if result and isinstance(result, dict):
-                # Enrich with source URL
-                result["source_url"] = url
-                logger.info(f"Successfully scraped {url}: {len(result)} fields")
-                return result
-            elif result and isinstance(result, str):
-                # Try to parse as JSON
-                import json
-                try:
-                    parsed = json.loads(result)
-                    parsed["source_url"] = url
-                    return parsed
-                except json.JSONDecodeError:
-                    logger.warning(f"Scrape returned non-JSON string for {url}")
-                    return {"source_url": url, "raw": result}
-            else:
-                logger.warning(f"Empty result for {url}")
-                return {"source_url": url}
+            parsed_result = _unwrap_scrape_result(result, url)
+            if parsed_result is not None:
+                logger.info(f"Successfully scraped {url}: {len(parsed_result)} fields")
+                return parsed_result
+
+            logger.warning(f"Empty result for {url}")
+            return {"source_url": url}
 
         except Exception as exc:
             last_error = exc

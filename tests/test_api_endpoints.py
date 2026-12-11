@@ -124,7 +124,7 @@ def test_list_leads_empty(app_client):
 
 def test_list_leads_with_data(app_client):
     csv_service.init_csv()
-    csv_service.append_leads([
+    added, _ = csv_service.append_leads([
         {"company_name": "Alpha", "city": "Karachi"},
         {"company_name": "Beta", "city": "Lahore"},
     ])
@@ -133,6 +133,13 @@ def test_list_leads_with_data(app_client):
     data = res.json()
     assert data["total"] == 2
     assert len(data["leads"]) == 2
+
+    # Filter by lead_ids
+    res_filtered = app_client.get(f"/api/leads?lead_ids={added[0]['lead_id']}")
+    assert res_filtered.status_code == 200
+    filtered_data = res_filtered.json()
+    assert filtered_data["total"] == 1
+    assert filtered_data["leads"][0]["company_name"] == "Alpha"
 
 
 def test_get_single_lead(app_client):
